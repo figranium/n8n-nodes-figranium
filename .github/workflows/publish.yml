@@ -1,7 +1,7 @@
 name: Publish to npm with Provenance
 
 on:
-  workflow_call:
+  workflow_dispatch:
     inputs:
       tag:
         required: true
@@ -12,9 +12,25 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
       id-token: write
 
     steps:
+      - name: Verify release and requested tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" == "$TAG" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" == "$GITHUB_SHA" ]]
+          if [[ "$TAG" == "v0.8.0" ]]; then
+            [[ "$(TZ=Africa/Cairo date +%F)" == "2026-12-29" ]]
+            TARGET="$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)"
+            [[ "$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" -f head_sha="$TARGET" -f branch=main -f event=push --jq '.workflow_runs[0].conclusion // "pending"')" == "success" ]]
+          fi
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.draft == false and .prerelease == false')" == "true" ]]
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
@@ -30,32 +46,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Apply n8n review fix
-        if: false
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path('nodes/Figranium/Figranium.node.ts')
-          s = p.read_text()
-          s = s.replace("import { NodeOperationError } from 'n8n-workflow';", "import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';")
-          s = s.replace("inputs: ['main'],", "inputs: [NodeConnectionTypes.Main],")
-          s = s.replace("outputs: ['main'],", "outputs: [NodeConnectionTypes.Main],")
-          p.write_text(s)
-          PY
-
       - name: Run validation
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
+          set -euo pipefail
+          [[ "v$(node -p "require('./package.json').version")" == "$TAG" ]]
           npm run build
+          npm test
+          npm run lint
           npx @n8n/scan-community-package n8n-nodes-figranium
-
-      - name: Persist review fix
-        if: false
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add nodes/Figranium/Figranium.node.ts package.json package-lock.json
-          git commit -m 'fix: satisfy n8n community package review'
-          git push
 
       - name: Check whether version is already published
         id: npm_version
@@ -69,6 +69,11 @@ jobs:
 
       - name: Publish to npm with Provenance
         if: steps.npm_version.outputs.already_published != 'true'
-        run: npm publish --provenance --access public
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_NAME" == "v0.8.0" ]]; then
+            [[ "$(TZ=Africa/Cairo date +%F)" == "2026-12-29" ]]
+          fi
+          npm publish --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

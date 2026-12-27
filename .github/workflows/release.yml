@@ -14,7 +14,7 @@ on:
 
 permissions:
   contents: write
-  id-token: write
+  actions: write
 
 jobs:
   release:
@@ -25,6 +25,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$TAG" == "v0.8.0" ]]; then
+            [[ "$(TZ=Africa/Cairo date +%F)" == "2026-12-29" ]]
+            TARGET="$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)"
+            [[ "$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" -f head_sha="$TARGET" -f branch=main -f event=push --jq '.workflow_runs[0].conclusion // "pending"')" == "success" ]]
+          fi
           gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null
 
       - name: Checkout release tag
@@ -59,9 +66,14 @@ jobs:
             --notes-file "$RUNNER_TEMP/release-notes.md" \
             --verify-tag
 
-  publish:
-    needs: release
-    uses: ./.github/workflows/publish.yml
-    with:
-      tag: ${{ inputs.tag }}
-    secrets: inherit
+      - name: Dispatch trusted npm publisher at release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$TAG" == "v0.8.0" ]]; then
+            [[ "$(TZ=Africa/Cairo date +%F)" == "2026-12-29" ]]
+          fi
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.draft == false and .prerelease == false')" == "true" ]]
+          gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f tag="$TAG"
