@@ -1,6 +1,6 @@
 # n8n-nodes-figranium
 
-Official n8n community node for [Figranium](https://figranium.dev) — trigger tasks, inspect executions, and manage schedules directly from your n8n workflows.
+Official n8n community node for [Figranium](https://figranium.dev) — run and manage tasks, and inspect executions directly from your n8n workflows.
 
 ## Resources and operations
 
@@ -25,17 +25,9 @@ Official n8n community node for [Figranium](https://figranium.dev) — trigger t
 |---|---|
 | **List** | Return a summary of all past execution records. |
 
-### Schedule
+### Scheduling
 
-| Operation | Description |
-|---|---|
-| **List** | Return all tasks that have a schedule configured. |
-| **Get Status** | Get the schedule config and next run time for a specific task. |
-| **Set Schedule** | Create or update a schedule on a task (frequency-based or cron). |
-| **Delete Schedule** | Disable and remove the schedule from a task. |
-| **Describe Schedule** | Validate and preview a schedule config without saving it. |
-| **Get Scheduler Status** | Return the overall status of the task scheduler. |
-
+Schedule administration endpoints require a workspace session and do not accept scoped API keys. Use the n8n Schedule Trigger followed by Execute Task, or configure schedules in the Figranium workspace UI. Previously saved Schedule operations report this migration message rather than making an unauthorized request.
 
 ## Requirements
 
@@ -85,13 +77,6 @@ The node uses the `Figranium API` credential type:
   - **Variables (JSON)** — an object of variable definitions, e.g. `{ "myVar": { "type": "string", "value": "" } }`.
   - **Stealth (JSON)** — anti-bot/human-behavior flags, e.g. `{ "allowTypos": true, "cursorGlide": true }`.
 
-### Schedule › Set Schedule
-
-- **Schedule Mode** — `Frequency` (interval/daily/weekly/monthly) or `Cron Expression`.
-- Frequency fields (hour, minute, days of week, day of month) appear based on the selected frequency.
-- Cron accepts a standard 5-field expression, e.g. `0 9 * * 1`.
-
-
 ## Usage example — Execute a task with variables
 
 ```
@@ -106,14 +91,14 @@ x-api-key: {apiKey}
 }
 ```
 
-The node returns the JSON response from Figranium as output data for downstream nodes.
+A self-hosted server returns the Task result. Figranium Cloud queues a Task (HTTP 202) and returns an execution ID instead of the final result. Inspect executions later; Cloud does not currently accept non-empty runtime variable overrides.
 
 ## Troubleshooting
 
 - **Task dropdown is empty** — confirm the credential Base URL and API key, ensure n8n can reach the Figranium server, and check that `/api/tasks/list` returns data.
 - **Execute fails with HTTP error** — check Figranium logs for task-specific errors and confirm the task ID still exists.
 - **Variables are ignored** — each entry in the Variables collection must have a non-empty Name.
-- **Schedule operations fail** — confirm the Task ID is correct and that the Figranium scheduler is running (`Get Scheduler Status`).
+- **HTTP 403** — verify that the API key has the required scopes and task allowlist. Use `tasks:read` for listing, `tasks:run` for execution, `tasks:manage` for task changes, and `results:read` for past results.
 
 ### Toggling n8n workflows programmatically
 

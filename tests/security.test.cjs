@@ -19,7 +19,7 @@ function loadTypeScript(relativePath) {
       if (id === 'n8n-workflow') {
         return {
           NodeConnectionTypes: { Main: 'main' },
-          NodeOperationError: class NodeOperationError extends Error {},
+          NodeOperationError: class NodeOperationError extends Error { constructor(_node, message) { super(message); } },
         };
       }
       throw new Error('Unexpected runtime dependency: ' + id);
@@ -40,12 +40,6 @@ test('every authenticated operation refuses HTTP redirects', async () => {
     { resource: 'task', operation: 'update', taskId: 'task-1', taskUpdateFields: {} },
     { resource: 'task', operation: 'delete', taskId: 'task-1' },
     { resource: 'execution', operation: 'list' },
-    { resource: 'schedule', operation: 'list' },
-    { resource: 'schedule', operation: 'getAllStatus' },
-    { resource: 'schedule', operation: 'getStatus', taskIdString: 'task-1' },
-    { resource: 'schedule', operation: 'delete', taskIdString: 'task-1' },
-    { resource: 'schedule', operation: 'set', taskIdString: 'task-1', scheduleMode: 'frequency', frequency: 'daily', scheduleEnabled: true, scheduleHour: 9, scheduleMinute: 0 },
-    { resource: 'schedule', operation: 'describe', taskIdString: 'task-1', scheduleMode: 'frequency', frequency: 'daily', scheduleHour: 9, scheduleMinute: 0 },
   ];
   for (const params of cases) {
     const requests = [];
@@ -87,4 +81,31 @@ test('Task dropdown also refuses authenticated redirects', async () => {
 test('credential verification refuses redirects too', () => {
   const credential = new FigraniumApi();
   assert.equal(credential.test.request.disableFollowRedirect, true);
+});
+
+test('schedule operations are not advertised and old flows fail before sending credentials', async () => {
+  const node = new Figranium();
+  const resource = node.description.properties.find(p => p.name === 'resource');
+  assert.ok(!resource.options.some(option => option.value === 'schedule'));
+  const context = {
+    getInputData: () => [{json:{}}],
+    getCredentials: async () => ({baseUrl:'https://figranium.example'}),
+    getNodeParameter: name => ({resource:'schedule', operation:'set'})[name],
+    getNode: () => ({name:'Figranium'}),
+    helpers: {httpRequestWithAuthentication: async () => assert.fail('must not send request')},
+  };
+  await assert.rejects(node.execute.call(context), /workspace session/);
+});
+
+test('invalid and path-segment Task IDs never send a request', async () => {
+  const node = new Figranium();
+  for (const taskId of ['', ' ', '.', '..']) {
+    await assert.rejects(node.execute.call({
+      getInputData: () => [{json:{}}],
+      getCredentials: async () => ({baseUrl:'https://figranium.example'}),
+      getNodeParameter: name => ({resource:'execute',operation:'execute',taskId,variables:{values:[]}})[name],
+      getNode: () => ({name:'Figranium'}),
+      helpers: {httpRequestWithAuthentication: async () => assert.fail('must not send request')},
+    }), /valid Task ID/);
+  }
 });

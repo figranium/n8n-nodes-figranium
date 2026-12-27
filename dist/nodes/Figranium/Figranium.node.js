@@ -25,6 +25,28 @@ function parseJsonFields(node, fields) {
     }
     return result;
 }
+/**
+ * Figranium v0.21 uses cookieStateId instead of statelessExecution.
+ * Keep existing n8n workflows working, including PATCH requests where the
+ * server no longer translates the legacy field.
+ */
+function normalizeTaskFields(node, fields) {
+    const result = parseJsonFields(node, fields);
+    if (result.statelessExecution === true && (result.cookieStateId === undefined || result.cookieStateId === '')) {
+        result.cookieStateId = null;
+    }
+    delete result.statelessExecution;
+    if (result.cookieStateId === '') {
+        delete result.cookieStateId;
+    }
+    return result;
+}
+function encodeTaskId(node, value) {
+    if (typeof value !== 'string' || !value.trim() || value === '.' || value === '..') {
+        throw new n8n_workflow_1.NodeOperationError(node, 'A valid Task ID is required.');
+    }
+    return encodeURIComponent(value);
+}
 class Figranium {
     constructor() {
         this.methods = {
@@ -40,6 +62,7 @@ class Figranium {
                             method: 'GET',
                             url: `${baseUrl}/api/tasks/list`,
                             json: true,
+                            disableFollowRedirect: true,
                         });
                         const payload = response;
                         const tasks = Array.isArray(payload) ? payload : payload.tasks;
@@ -70,7 +93,7 @@ class Figranium {
             group: ['transform'],
             version: 1,
             subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
-            description: 'Interact with Figranium — trigger tasks, inspect executions, and manage schedules.',
+            description: 'Run and manage Figranium tasks and inspect execution results.',
             defaults: {
                 name: 'Figranium',
             },
@@ -97,29 +120,14 @@ class Figranium {
                             description: 'Run a saved task and return its result',
                         },
                         {
-                            name: 'Task Actions',
-                            value: 'task',
-                            description: 'Manage automation tasks (create, list, update, delete)',
-                        },
-                        {
-                            name: 'Browser',
-                            value: 'browser',
-                            description: 'Launch a managed browser session',
-                        },
-                        {
                             name: 'Execution',
                             value: 'execution',
                             description: 'Inspect past execution records',
                         },
                         {
-                            name: 'Inspector',
-                            value: 'inspector',
-                            description: 'Highlight and inspect elements on an active browser session',
-                        },
-                        {
-                            name: 'Schedule',
-                            value: 'schedule',
-                            description: 'View and manage task schedules',
+                            name: 'Task Action',
+                            value: 'task',
+                            description: 'Manage automation tasks (create, list, update, delete)',
                         },
                     ],
                     default: 'execute',
@@ -205,99 +213,6 @@ class Figranium {
                     ],
                     default: 'list',
                 },
-                // ─── SCHEDULE operations ──────────────────────────────────────────────
-                {
-                    displayName: 'Operation',
-                    name: 'operation',
-                    type: 'options',
-                    noDataExpression: true,
-                    displayOptions: {
-                        show: {
-                            resource: ['schedule'],
-                        },
-                    },
-                    options: [
-                        {
-                            name: 'Delete Schedule',
-                            value: 'delete',
-                            description: 'Disable and remove the schedule from a task',
-                            action: 'Delete a schedule',
-                        },
-                        {
-                            name: 'Describe Schedule',
-                            value: 'describe',
-                            description: 'Validate and preview a schedule config without saving it',
-                            action: 'Describe a schedule',
-                        },
-                        {
-                            name: 'Get Scheduler Status',
-                            value: 'getAllStatus',
-                            description: 'Return the overall status of the task scheduler',
-                            action: 'Get overall scheduler status',
-                        },
-                        {
-                            name: 'Get Status',
-                            value: 'getStatus',
-                            description: 'Get the schedule status and next run time for a specific task',
-                            action: 'Get schedule status',
-                        },
-                        {
-                            name: 'List',
-                            value: 'list',
-                            description: 'Return all tasks that have schedules configured',
-                            action: 'List schedules',
-                        },
-                        {
-                            name: 'Set Schedule',
-                            value: 'set',
-                            description: 'Create or update a schedule on a task',
-                            action: 'Set a schedule',
-                        },
-                    ],
-                    default: 'list',
-                },
-                // ─── BROWSER operations ─────────────────────────────────────────────────
-                {
-                    displayName: 'Operation',
-                    name: 'operation',
-                    type: 'options',
-                    noDataExpression: true,
-                    displayOptions: {
-                        show: {
-                            resource: ['browser'],
-                        },
-                    },
-                    options: [
-                        {
-                            name: 'Open',
-                            value: 'open',
-                            description: 'Launch or reattach a managed browser session',
-                            action: 'Open a browser session',
-                        },
-                    ],
-                    default: 'open',
-                },
-                // ─── INSPECTOR operations ───────────────────────────────────────────────
-                {
-                    displayName: 'Operation',
-                    name: 'operation',
-                    type: 'options',
-                    noDataExpression: true,
-                    displayOptions: {
-                        show: {
-                            resource: ['inspector'],
-                        },
-                    },
-                    options: [
-                        {
-                            name: 'Highlight',
-                            value: 'highlight',
-                            description: 'Highlight and inspect elements on an active browser session',
-                            action: 'Highlight elements',
-                        },
-                    ],
-                    default: 'highlight',
-                },
                 // ─── Shared: Task ID (execute / update / delete) ───────────────────────
                 {
                     displayName: 'Task Name or ID',
@@ -313,21 +228,6 @@ class Figranium {
                         show: {
                             resource: ['execute', 'task'],
                             operation: ['execute', 'update', 'delete'],
-                        },
-                    },
-                },
-                // ─── Task ID string (for schedule ops that need a task ID) ────────────
-                {
-                    displayName: 'Task ID',
-                    name: 'taskIdString',
-                    type: 'string',
-                    default: '',
-                    required: true,
-                    description: 'The ID of the task',
-                    displayOptions: {
-                        show: {
-                            resource: ['schedule'],
-                            operation: ['getStatus', 'set', 'delete', 'describe'],
                         },
                     },
                 },
@@ -368,156 +268,6 @@ class Figranium {
                             ],
                         },
                     ],
-                },
-                // ─── Schedule: Set — schedule config fields ───────────────────────────
-                {
-                    displayName: 'Enabled',
-                    name: 'scheduleEnabled',
-                    type: 'boolean',
-                    default: true,
-                    description: 'Whether the schedule should be active',
-                    displayOptions: {
-                        show: {
-                            resource: ['schedule'],
-                            operation: ['set'],
-                        },
-                    },
-                },
-                {
-                    displayName: 'Schedule Mode',
-                    name: 'scheduleMode',
-                    type: 'options',
-                    options: [
-                        { name: 'Frequency (Interval)', value: 'frequency' },
-                        { name: 'Cron Expression', value: 'cron' },
-                    ],
-                    default: 'frequency',
-                    description: 'How to express the schedule timing',
-                    displayOptions: {
-                        show: {
-                            resource: ['schedule'],
-                            operation: ['set'],
-                        },
-                    },
-                },
-                {
-                    displayName: 'Frequency',
-                    name: 'frequency',
-                    type: 'options',
-                    options: [
-                        { name: 'Every N Minutes', value: 'interval' },
-                        { name: 'Daily', value: 'daily' },
-                        { name: 'Weekly', value: 'weekly' },
-                        { name: 'Monthly', value: 'monthly' },
-                    ],
-                    default: 'daily',
-                    displayOptions: {
-                        show: {
-                            resource: ['schedule'],
-                            operation: ['set'],
-                            scheduleMode: ['frequency'],
-                        },
-                    },
-                },
-                {
-                    displayName: 'Interval (Minutes)',
-                    name: 'intervalMinutes',
-                    type: 'number',
-                    default: 60,
-                    description: 'How often to run (in minutes)',
-                    displayOptions: {
-                        show: {
-                            resource: ['schedule'],
-                            operation: ['set'],
-                            scheduleMode: ['frequency'],
-                            frequency: ['interval'],
-                        },
-                    },
-                },
-                {
-                    displayName: 'Hour',
-                    name: 'scheduleHour',
-                    type: 'number',
-                    default: 9,
-                    description: 'Hour of day to run (0–23)',
-                    displayOptions: {
-                        show: {
-                            resource: ['schedule'],
-                            operation: ['set'],
-                            scheduleMode: ['frequency'],
-                            frequency: ['daily', 'weekly', 'monthly'],
-                        },
-                    },
-                },
-                {
-                    displayName: 'Minute',
-                    name: 'scheduleMinute',
-                    type: 'number',
-                    default: 0,
-                    description: 'Minute of hour to run (0–59)',
-                    displayOptions: {
-                        show: {
-                            resource: ['schedule'],
-                            operation: ['set'],
-                            scheduleMode: ['frequency'],
-                            frequency: ['daily', 'weekly', 'monthly'],
-                        },
-                    },
-                },
-                {
-                    displayName: 'Days of Week',
-                    name: 'daysOfWeek',
-                    type: 'multiOptions',
-                    options: [
-                        { name: 'Sunday', value: 0 },
-                        { name: 'Monday', value: 1 },
-                        { name: 'Tuesday', value: 2 },
-                        { name: 'Wednesday', value: 3 },
-                        { name: 'Thursday', value: 4 },
-                        { name: 'Friday', value: 5 },
-                        { name: 'Saturday', value: 6 },
-                    ],
-                    default: [1],
-                    displayOptions: {
-                        show: {
-                            resource: ['schedule'],
-                            operation: ['set'],
-                            scheduleMode: ['frequency'],
-                            frequency: ['weekly'],
-                        },
-                    },
-                },
-                {
-                    displayName: 'Day of Month',
-                    name: 'dayOfMonth',
-                    type: 'number',
-                    default: 1,
-                    description: 'Day of month to run (1–31)',
-                    displayOptions: {
-                        show: {
-                            resource: ['schedule'],
-                            operation: ['set'],
-                            scheduleMode: ['frequency'],
-                            frequency: ['monthly'],
-                        },
-                    },
-                },
-                {
-                    displayName: 'Cron Expression',
-                    name: 'cronExpression',
-                    type: 'string',
-                    default: '0 9 * * 1',
-                    placeholder: '0 9 * * 1',
-                    description: 'A standard 5-field cron expression (minute hour day month weekday)',
-                    displayOptions: {
-                        show: {
-                            resource: ['schedule'],
-                            operation: ['set', 'describe'],
-                        },
-                        hide: {
-                            scheduleMode: ['frequency'],
-                        },
-                    },
                 },
                 // ─── Task: Create — required fields ────────────────────────────────────
                 {
@@ -583,6 +333,7 @@ class Figranium {
                     options: [
                         { displayName: 'Actions (JSON)', name: 'actions', type: 'json', default: '[]', description: 'Array of sequential action step objects' },
                         { displayName: 'Cabinet ID', name: 'cabinetId', type: 'string', default: '', description: 'Cabinet used for intercepted downloads and Upload actions that omit their own Cabinet ID; leave empty to use the default Cabinet' },
+                        { displayName: 'Cookie State ID', name: 'cookieStateId', type: 'string', default: '', description: 'ID of an existing Cookie State. Leave unset to use the default Cookie State.' },
                         { displayName: 'Description', name: 'description', type: 'string', default: '' },
                         { displayName: 'Disable Recording', name: 'disableRecording', type: 'boolean', default: false },
                         {
@@ -624,6 +375,7 @@ class Figranium {
                     options: [
                         { displayName: 'Actions (JSON)', name: 'actions', type: 'json', default: '[]' },
                         { displayName: 'Cabinet ID', name: 'cabinetId', type: 'string', default: '', description: 'Cabinet used for intercepted downloads and Upload actions that omit their own Cabinet ID; leave empty to use the default Cabinet' },
+                        { displayName: 'Cookie State ID', name: 'cookieStateId', type: 'string', default: '', description: 'ID of an existing Cookie State. Leave unset to use the default Cookie State.' },
                         { displayName: 'Description', name: 'description', type: 'string', default: '' },
                         { displayName: 'Disable Recording', name: 'disableRecording', type: 'boolean', default: false },
                         {
@@ -663,88 +415,6 @@ class Figranium {
                         { displayName: 'Wait (Seconds)', name: 'wait', type: 'number', default: 3 },
                     ],
                 },
-                // ─── Browser: Open ──────────────────────────────────────────────────────
-                {
-                    displayName: 'URL',
-                    name: 'browserUrl',
-                    type: 'string',
-                    default: '',
-                    description: 'Initial URL to navigate to when the browser opens',
-                    displayOptions: {
-                        show: {
-                            resource: ['browser'],
-                            operation: ['open'],
-                        },
-                    },
-                },
-                {
-                    displayName: 'Additional Fields',
-                    name: 'browserAdditionalFields',
-                    type: 'collection',
-                    placeholder: 'Add Field',
-                    default: {},
-                    displayOptions: {
-                        show: {
-                            resource: ['browser'],
-                            operation: ['open'],
-                        },
-                    },
-                    options: [
-                        {
-                            displayName: 'Mode',
-                            name: 'mode',
-                            type: 'options',
-                            options: [
-                                { name: 'Headful', value: 'headful' },
-                                { name: 'Scrape', value: 'scrape' },
-                                { name: 'Agent', value: 'agent' },
-                            ],
-                            default: 'headful',
-                            description: 'Informational only — only headful is currently supported via the VNC stack',
-                        },
-                        { displayName: 'Dev Tools', name: 'devTools', type: 'boolean', default: false, description: 'Whether to open DevTools automatically' },
-                    ],
-                },
-                // ─── Inspector: Highlight ───────────────────────────────────────────────
-                {
-                    displayName: 'Session ID',
-                    name: 'sessionId',
-                    type: 'string',
-                    default: '',
-                    description: 'Active browser session ID. Leave empty to use the current session or launch one via URL.',
-                    displayOptions: {
-                        show: {
-                            resource: ['inspector'],
-                            operation: ['highlight'],
-                        },
-                    },
-                },
-                {
-                    displayName: 'URL',
-                    name: 'inspectorUrl',
-                    type: 'string',
-                    default: '',
-                    description: 'Optional URL to navigate to before highlighting',
-                    displayOptions: {
-                        show: {
-                            resource: ['inspector'],
-                            operation: ['highlight'],
-                        },
-                    },
-                },
-                {
-                    displayName: 'Target Hint',
-                    name: 'targetHint',
-                    type: 'string',
-                    default: '',
-                    description: 'Optional text or hint (e.g. "login button") to find and highlight target elements',
-                    displayOptions: {
-                        show: {
-                            resource: ['inspector'],
-                            operation: ['highlight'],
-                        },
-                    },
-                },
             ],
         };
     }
@@ -774,9 +444,10 @@ class Figranium {
                     }
                     response = await this.helpers.httpRequestWithAuthentication.call(this, 'figraniumApi', {
                         method: 'POST',
-                        url: `${baseUrl}/api/tasks/${encodeURIComponent(taskId)}/api`,
+                        url: `${baseUrl}/api/tasks/${encodeTaskId(this.getNode(), taskId)}/api`,
                         body: { variables },
                         json: true,
+                        disableFollowRedirect: true,
                     });
                 }
                 else {
@@ -796,9 +467,10 @@ class Figranium {
                     }
                     response = await this.helpers.httpRequestWithAuthentication.call(this, 'figraniumApi', {
                         method: 'POST',
-                        url: `${baseUrl}/api/tasks/${encodeURIComponent(taskId)}/api`,
+                        url: `${baseUrl}/api/tasks/${encodeTaskId(this.getNode(), taskId)}/api`,
                         body: { variables },
                         json: true,
+                        disableFollowRedirect: true,
                     });
                 }
                 else if (operation === 'list') {
@@ -806,6 +478,7 @@ class Figranium {
                         method: 'GET',
                         url: `${baseUrl}/api/tasks/list`,
                         json: true,
+                        disableFollowRedirect: true,
                     });
                 }
                 else if (operation === 'create') {
@@ -813,31 +486,34 @@ class Figranium {
                     const url = this.getNodeParameter('url', i);
                     const mode = this.getNodeParameter('mode', i);
                     const additionalFields = this.getNodeParameter('taskAdditionalFields', i, {});
-                    const body = { name, url, mode, ...parseJsonFields(this.getNode(), additionalFields) };
+                    const body = { name, url, mode, ...normalizeTaskFields(this.getNode(), additionalFields) };
                     response = await this.helpers.httpRequestWithAuthentication.call(this, 'figraniumApi', {
                         method: 'POST',
                         url: `${baseUrl}/api/tasks`,
                         body,
                         json: true,
+                        disableFollowRedirect: true,
                     });
                 }
                 else if (operation === 'update') {
                     const taskId = this.getNodeParameter('taskId', i);
                     const updateFields = this.getNodeParameter('taskUpdateFields', i, {});
-                    const body = parseJsonFields(this.getNode(), updateFields);
+                    const body = normalizeTaskFields(this.getNode(), updateFields);
                     response = await this.helpers.httpRequestWithAuthentication.call(this, 'figraniumApi', {
                         method: 'PATCH',
-                        url: `${baseUrl}/api/tasks/${encodeURIComponent(taskId)}`,
+                        url: `${baseUrl}/api/tasks/${encodeTaskId(this.getNode(), taskId)}`,
                         body,
                         json: true,
+                        disableFollowRedirect: true,
                     });
                 }
                 else if (operation === 'delete') {
                     const taskId = this.getNodeParameter('taskId', i);
                     response = await this.helpers.httpRequestWithAuthentication.call(this, 'figraniumApi', {
                         method: 'DELETE',
-                        url: `${baseUrl}/api/tasks/${encodeURIComponent(taskId)}`,
+                        url: `${baseUrl}/api/tasks/${encodeTaskId(this.getNode(), taskId)}`,
                         json: true,
+                        disableFollowRedirect: true,
                     });
                 }
                 else {
@@ -851,162 +527,16 @@ class Figranium {
                         method: 'GET',
                         url: `${baseUrl}/api/executions/list`,
                         json: true,
+                        disableFollowRedirect: true,
                     });
                 }
                 else {
                     throw new n8n_workflow_1.NodeOperationError(this.getNode(), `Unsupported execution operation: ${operation}`, { itemIndex: i });
                 }
-                // ── SCHEDULE ──────────────────────────────────────────────────────────
+                // Existing workflows that saved a removed, session-only operation receive a migration error.
             }
             else if (resource === 'schedule') {
-                if (operation === 'list') {
-                    response = await this.helpers.httpRequestWithAuthentication.call(this, 'figraniumApi', {
-                        method: 'GET',
-                        url: `${baseUrl}/api/schedules`,
-                        json: true,
-                    });
-                }
-                else if (operation === 'getAllStatus') {
-                    response = await this.helpers.httpRequestWithAuthentication.call(this, 'figraniumApi', {
-                        method: 'GET',
-                        url: `${baseUrl}/api/schedules/status/all`,
-                        json: true,
-                    });
-                }
-                else if (operation === 'getStatus') {
-                    const taskId = this.getNodeParameter('taskIdString', i);
-                    response = await this.helpers.httpRequestWithAuthentication.call(this, 'figraniumApi', {
-                        method: 'GET',
-                        url: `${baseUrl}/api/schedules/${encodeURIComponent(taskId)}/status`,
-                        json: true,
-                    });
-                }
-                else if (operation === 'delete') {
-                    const taskId = this.getNodeParameter('taskIdString', i);
-                    response = await this.helpers.httpRequestWithAuthentication.call(this, 'figraniumApi', {
-                        method: 'DELETE',
-                        url: `${baseUrl}/api/schedules/${encodeURIComponent(taskId)}`,
-                        json: true,
-                    });
-                }
-                else if (operation === 'set') {
-                    const taskId = this.getNodeParameter('taskIdString', i);
-                    const enabled = this.getNodeParameter('scheduleEnabled', i);
-                    const mode = this.getNodeParameter('scheduleMode', i);
-                    const body = { enabled };
-                    if (mode === 'cron') {
-                        body.cron = this.getNodeParameter('cronExpression', i);
-                    }
-                    else {
-                        const freq = this.getNodeParameter('frequency', i);
-                        body.frequency = freq;
-                        if (freq === 'interval') {
-                            body.intervalMinutes = this.getNodeParameter('intervalMinutes', i);
-                        }
-                        else if (freq === 'weekly') {
-                            body.hour = this.getNodeParameter('scheduleHour', i);
-                            body.minute = this.getNodeParameter('scheduleMinute', i);
-                            body.daysOfWeek = this.getNodeParameter('daysOfWeek', i);
-                        }
-                        else if (freq === 'monthly') {
-                            body.hour = this.getNodeParameter('scheduleHour', i);
-                            body.minute = this.getNodeParameter('scheduleMinute', i);
-                            body.dayOfMonth = this.getNodeParameter('dayOfMonth', i);
-                        }
-                        else {
-                            // daily
-                            body.hour = this.getNodeParameter('scheduleHour', i);
-                            body.minute = this.getNodeParameter('scheduleMinute', i);
-                        }
-                    }
-                    response = await this.helpers.httpRequestWithAuthentication.call(this, 'figraniumApi', {
-                        method: 'POST',
-                        url: `${baseUrl}/api/schedules/${encodeURIComponent(taskId)}`,
-                        body,
-                        json: true,
-                    });
-                }
-                else if (operation === 'describe') {
-                    const taskId = this.getNodeParameter('taskIdString', i);
-                    const mode = this.getNodeParameter('scheduleMode', i);
-                    const body = {};
-                    if (mode === 'cron') {
-                        body.cron = this.getNodeParameter('cronExpression', i);
-                    }
-                    else {
-                        const freq = this.getNodeParameter('frequency', i);
-                        body.frequency = freq;
-                        if (freq === 'interval') {
-                            body.intervalMinutes = this.getNodeParameter('intervalMinutes', i);
-                        }
-                        else if (freq === 'weekly') {
-                            body.hour = this.getNodeParameter('scheduleHour', i);
-                            body.minute = this.getNodeParameter('scheduleMinute', i);
-                            body.daysOfWeek = this.getNodeParameter('daysOfWeek', i);
-                        }
-                        else if (freq === 'monthly') {
-                            body.hour = this.getNodeParameter('scheduleHour', i);
-                            body.minute = this.getNodeParameter('scheduleMinute', i);
-                            body.dayOfMonth = this.getNodeParameter('dayOfMonth', i);
-                        }
-                        else {
-                            body.hour = this.getNodeParameter('scheduleHour', i);
-                            body.minute = this.getNodeParameter('scheduleMinute', i);
-                        }
-                    }
-                    response = await this.helpers.httpRequestWithAuthentication.call(this, 'figraniumApi', {
-                        method: 'POST',
-                        url: `${baseUrl}/api/schedules/${encodeURIComponent(taskId)}/describe`,
-                        body,
-                        json: true,
-                    });
-                }
-                else {
-                    throw new n8n_workflow_1.NodeOperationError(this.getNode(), `Unsupported schedule operation: ${operation}`, { itemIndex: i });
-                }
-                // ── BROWSER ───────────────────────────────────────────────────────────
-            }
-            else if (resource === 'browser') {
-                if (operation === 'open') {
-                    const browserUrl = this.getNodeParameter('browserUrl', i);
-                    const additionalFields = this.getNodeParameter('browserAdditionalFields', i, {});
-                    const body = { ...additionalFields };
-                    if (browserUrl)
-                        body.url = browserUrl;
-                    response = await this.helpers.httpRequestWithAuthentication.call(this, 'figraniumApi', {
-                        method: 'POST',
-                        url: `${baseUrl}/api/browser/open`,
-                        body,
-                        json: true,
-                    });
-                }
-                else {
-                    throw new n8n_workflow_1.NodeOperationError(this.getNode(), `Unsupported browser operation: ${operation}`, { itemIndex: i });
-                }
-                // ── INSPECTOR ─────────────────────────────────────────────────────────
-            }
-            else if (resource === 'inspector') {
-                if (operation === 'highlight') {
-                    const sessionId = this.getNodeParameter('sessionId', i);
-                    const inspectorUrl = this.getNodeParameter('inspectorUrl', i);
-                    const targetHint = this.getNodeParameter('targetHint', i);
-                    const body = {};
-                    if (sessionId)
-                        body.sessionId = sessionId;
-                    if (inspectorUrl)
-                        body.url = inspectorUrl;
-                    if (targetHint)
-                        body.targetHint = targetHint;
-                    response = await this.helpers.httpRequestWithAuthentication.call(this, 'figraniumApi', {
-                        method: 'POST',
-                        url: `${baseUrl}/api/inspector/highlight`,
-                        body,
-                        json: true,
-                    });
-                }
-                else {
-                    throw new n8n_workflow_1.NodeOperationError(this.getNode(), `Unsupported inspector operation: ${operation}`, { itemIndex: i });
-                }
+                throw new n8n_workflow_1.NodeOperationError(this.getNode(), 'Schedule administration requires a Figranium workspace session. Use the n8n Schedule Trigger with Execute Task or configure schedules in Figranium.', { itemIndex: i });
             }
             else {
                 throw new n8n_workflow_1.NodeOperationError(this.getNode(), `Unsupported resource: ${resource}`, { itemIndex: i });
