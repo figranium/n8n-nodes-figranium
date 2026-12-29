@@ -1,0 +1,5 @@
+{
+  "tag": "v0.8.0",
+  "target": "b7379f88fccacb44c5c3680f6a976084c5d2f9c1",
+  "notes": "### Browsers 1.0 compatibility\n- Use canonical saved Task execution and validate credentials, inputs and results.\n- Remove session-only schedule operations; use n8n Schedule Trigger or the Browsers dashboard to schedule Tasks."
+}
