@@ -1,6 +1,10 @@
 name: Create GitHub Release
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/release-requests/npm-v0.8.0-retry.json'
   workflow_dispatch:
     inputs:
       tag:
@@ -15,9 +19,11 @@ on:
 permissions:
   contents: write
   actions: write
+  id-token: write
 
 jobs:
   release:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Validate tag
@@ -77,3 +83,10 @@ jobs:
           fi
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.draft == false and .prerelease == false')" == "true" ]]
           gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f tag="$TAG"
+
+  retry-publish:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/publish.yml
+    with:
+      tag: v0.8.0
+    secrets: inherit

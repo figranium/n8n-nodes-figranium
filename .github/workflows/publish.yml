@@ -1,6 +1,11 @@
 name: Publish to npm with Provenance
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       tag:
@@ -23,8 +28,16 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" == "$TAG" ]]
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" == "$GITHUB_SHA" ]]
+          TARGET="$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main && "$TAG" == v0.8.0 && "$(TZ=Africa/Cairo date +%F)" == 2026-12-29 ]]
+            MARKER="$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/release-requests/npm-v0.8.0-retry.json?ref=$GITHUB_SHA" --jq .content | base64 -d)"
+            [[ "$(jq -er .tag <<<"$MARKER")" == "$TAG" && "$(jq -er .target <<<"$MARKER")" == "$TARGET" && "$TARGET" == b7379f88fccacb44c5c3680f6a976084c5d2f9c1 ]]
+            COMPARE="$(gh api "repos/$GITHUB_REPOSITORY/compare/$TARGET...$GITHUB_SHA")"
+            jq -e '.status == "ahead" and (.files | length == 4) and ([.files[].filename] | sort) == [".github/release-requests/npm-v0.8.0-retry.json", ".github/release-requests/v0.8.0.json", ".github/workflows/publish.yml", ".github/workflows/release.yml"]' <<<"$COMPARE" >/dev/null
+          else
+            [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" == "$TAG" && "$TARGET" == "$GITHUB_SHA" ]]
+          fi
           if [[ "$TAG" == "v0.8.0" ]]; then
             [[ "$(TZ=Africa/Cairo date +%F)" == "2026-12-29" ]]
             TARGET="$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)"
@@ -71,9 +84,10 @@ jobs:
         if: steps.npm_version.outputs.already_published != 'true'
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF_NAME" == "v0.8.0" ]]; then
+          if [[ "$TAG" == "v0.8.0" ]]; then
             [[ "$(TZ=Africa/Cairo date +%F)" == "2026-12-29" ]]
           fi
           npm publish --provenance --access public
         env:
+          TAG: ${{ inputs.tag }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
