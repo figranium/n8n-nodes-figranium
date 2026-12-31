@@ -106,7 +106,7 @@ export class Figranium implements INodeType {
   };
 
   description: INodeTypeDescription = {
-    displayName: 'Figranium',
+    displayName: 'Figranium Browsers',
     name: 'figranium',
     icon: { light: 'file:figranium_icon_light.svg', dark: 'file:figranium_icon_dark.svg' },
     group: ['transform'],
@@ -114,7 +114,7 @@ export class Figranium implements INodeType {
     subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
     description: 'Run and manage Figranium tasks and inspect execution results.',
     defaults: {
-      name: 'Figranium',
+      name: 'Figranium Browsers',
     },
     inputs: [NodeConnectionTypes.Main],
     outputs: [NodeConnectionTypes.Main],
