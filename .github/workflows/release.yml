@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/release-requests/npm-v0.8.0-retry.json'
+      - '.github/release-requests/npm-v0.8.1-retry.json'
   workflow_dispatch:
     inputs:
       tag:
@@ -88,5 +89,5 @@ jobs:
     if: github.event_name == 'push'
     uses: ./.github/workflows/publish.yml
     with:
-      tag: v0.8.0
+      tag: ${{ github.event.before == 'c3679886e5ba58ab96272df967b0155ba5a7075f' && 'v0.8.1' || 'v0.8.0' }}
     secrets: inherit
