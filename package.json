@@ -40,7 +40,7 @@
     "eslint": "^10.0.0",
     "eslint-plugin-n8n-nodes-base": "^2.0.0",
     "n8n-core": "^2.0.0",
-    "n8n-nodes-base": "^2.0.0",
+    "n8n-nodes-base": "^3.0.0",
     "n8n-workflow": "^2.0.0",
     "typescript": "^6.0.0"
   },
