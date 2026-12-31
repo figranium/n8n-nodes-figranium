@@ -1,0 +1,66 @@
+name: Release n8n node v0.8.1
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-v0.8.1-request.yml'
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: release-n8n-v0.8.1
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate the explicit release request and exact tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+          REQUEST_PATH: .github/workflows/release-v0.8.1-request.yml
+          TAG: v0.8.1
+          TARGET: deea2e98968965f45927eb9b91e3892efa2c54d8
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == "figranium/n8n-nodes-figranium" ]]
+          [[ "$GITHUB_REF" == "refs/heads/main" ]]
+          [[ "$(TZ=Africa/Cairo date +%F)" == "2026-12-31" ]]
+          [[ "$BEFORE_SHA" == "$TARGET" ]]
+          COMPARE="$(gh api "repos/$GITHUB_REPOSITORY/compare/$TARGET...$GITHUB_SHA")"
+          jq -e --arg path "$REQUEST_PATH" '.ahead_by == 1 and (.files | length == 1) and .files[0].filename == $path and .files[0].status == "added"' <<<"$COMPARE" >/dev/null
+          VERSION="$(gh api "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$TARGET" --jq .content | base64 -d | jq -er .version)"
+          LOCK_VERSION="$(gh api "repos/$GITHUB_REPOSITORY/contents/package-lock.json?ref=$TARGET" --jq .content | base64 -d | jq -er .version)"
+          LOCK_ROOT_VERSION="$(gh api "repos/$GITHUB_REPOSITORY/contents/package-lock.json?ref=$TARGET" --jq .content | base64 -d | jq -er '.packages[""].version')"
+          [[ "v$VERSION" == "$TAG" && "$LOCK_VERSION" == "$VERSION" && "$LOCK_ROOT_VERSION" == "$VERSION" ]]
+          STATUS="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" -f head_sha="$TARGET" -f branch=main -f event=push -f per_page=10 --jq '.workflow_runs[0].conclusion // "pending"')"
+          [[ "$STATUS" == "success" ]] || { echo "::error::Exact target CI has not passed ($STATUS)."; exit 1; }
+
+      - name: Create or verify the exact version tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v0.8.1
+          TARGET: deea2e98968965f45927eb9b91e3892efa2c54d8
+        run: |
+          set -euo pipefail
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" == "$TARGET" ]]
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$TARGET"
+          fi
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" == "$TARGET" ]]
+
+      - name: Dispatch the existing release workflow at the verified tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v0.8.1
+          TARGET: deea2e98968965f45927eb9b91e3892efa2c54d8
+          NOTES: Rename the node to Figranium Browsers in the n8n editor without changing its package, node, or credential identifiers.
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" == "$TARGET" ]]
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f tag="$TAG" -f notes="$NOTES"
